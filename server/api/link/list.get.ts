@@ -1,4 +1,4 @@
-import { z } from 'zod'
+import { ListLinksQuerySchema } from '#shared/schemas/link'
 
 defineRouteMeta({
   openAPI: {
@@ -34,6 +34,20 @@ defineRouteMeta({
         description: 'Exact normalized tag filter',
       },
       {
+        name: 'domain',
+        in: 'query',
+        required: false,
+        schema: { type: 'string' },
+        description: 'Exact domain filter (host)',
+      },
+      {
+        name: 'owner',
+        in: 'query',
+        required: false,
+        schema: { type: 'string' },
+        description: 'Admin-only: restrict to one owner email, or "__unassigned__" for links with no owner. Ignored for non-admins.',
+      },
+      {
         name: 'status',
         in: 'query',
         required: false,
@@ -44,18 +58,10 @@ defineRouteMeta({
   },
 })
 
-const ListQuerySchema = z.object({
-  limit: z.coerce.number().int().min(1).max(1000).default(20),
-  cursor: z.string().trim().max(1024).optional(),
-  sort: z.enum(['az', 'za', 'newest', 'oldest']).default('newest'),
-  tag: z.string().trim().toLowerCase().min(1).max(32).optional(),
-  status: z.enum(['active', 'expired', 'all']).default('active'),
-})
-
 export default eventHandler(async (event) => {
-  const { limit, cursor, sort, tag, status } = await getValidatedQuery(event, ListQuerySchema.parse)
+  const { limit, cursor, sort, tag, domain, owner, status } = await getValidatedQuery(event, ListLinksQuerySchema.parse)
 
-  const list = await listLinks(event, { limit, cursor, sort, tag, status })
+  const list = await listLinks(event, { limit, cursor, sort, tag, domain, owner, status })
   return {
     ...list,
     links: sanitizeLinksPassword(list.links),
