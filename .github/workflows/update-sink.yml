@@ -37,7 +37,6 @@ jobs:
       DEPLOY_KV_NAMESPACE_ID: 293cfda762f94b0e9e7d50617004fa2d
       DEPLOY_R2_BUCKET_NAME: sink
       DEPLOY_ANALYTICS_DATASET: sink
-      SINK_DATASET: sink
       SINK_HOME_URL: https://www.laaker.com/micah/resume/
     steps:
       - name: Check the Cloudflare token is set
