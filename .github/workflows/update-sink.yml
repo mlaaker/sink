@@ -1,12 +1,20 @@
 # Update this Sink fork to the newest upstream release (miantiao-me/Sink),
 # build it, apply new D1 migrations, deploy it to Cloudflare, and push the merge.
-# Started by the Update button on Micah’s “Software updates” dashboard.
+# Started by the Update button on Micah’s “Site Updates” dashboard.
 # It stops before deploying if the merge needs a human (any conflict other than the
 # lockfile, or package.json differs from upstream’s) or if the install or build fails.
+#
+# Since Sink v0.4.0 there is no wrangler.jsonc: this instance’s Cloudflare settings
+# are the DEPLOY_* / SINK_* values below, read by cloudflare.config.ts at build and deploy.
 name: Update Sink
 
 on:
   workflow_dispatch:
+    inputs:
+      deploy_only:
+        description: Skip the merge; build and deploy the branch this runs on, then fast-forward master to it
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -18,11 +26,19 @@ concurrency:
 jobs:
   update:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: 8a497e94551222093a598d3fa0c30190
-      D1_NAME: sink-m13
+      DEPLOY_WORKER_NAME: sink
+      DEPLOY_DOMAINS: m13.me
+      DEPLOY_D1_DATABASE_ID: 142fd5ab-275d-43c5-84ec-ba259d104245
+      DEPLOY_D1_DATABASE_NAME: sink-m13
+      DEPLOY_KV_NAMESPACE_ID: 293cfda762f94b0e9e7d50617004fa2d
+      DEPLOY_R2_BUCKET_NAME: sink
+      DEPLOY_ANALYTICS_DATASET: sink
+      SINK_DATASET: sink
+      SINK_HOME_URL: https://www.laaker.com/micah/resume/
     steps:
       - name: Check the Cloudflare token is set
         run: |
@@ -44,7 +60,9 @@ jobs:
           CUR=v$(jq -r .version package.json)
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "cur=$CUR" >> "$GITHUB_OUTPUT"
-          if [ "$TAG" = "$CUR" ]; then
+          if [ "${{ inputs.deploy_only }}" = "true" ]; then
+            echo "needed=true" >> "$GITHUB_OUTPUT"
+          elif [ "$TAG" = "$CUR" ]; then
             echo "Already on $CUR — nothing to do." >> "$GITHUB_STEP_SUMMARY"
             echo "needed=false" >> "$GITHUB_OUTPUT"
           else
@@ -52,16 +70,16 @@ jobs:
           fi
 
       - name: Merge the release
-        if: steps.up.outputs.needed == 'true'
+        if: steps.up.outputs.needed == 'true' && inputs.deploy_only != true
         env:
           TAG: ${{ steps.up.outputs.tag }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          if ! git merge --no-ff --no-edit -m "Merge Sink $TAG from upstream (Software updates dashboard)" "$TAG"; then
+          if ! git merge --no-ff --no-edit -m "Merge Sink $TAG from upstream (Site Updates dashboard)" "$TAG"; then
             OTHER=$(git diff --name-only --diff-filter=U | grep -vx 'pnpm-lock.yaml' || true)
             if [ -n "$OTHER" ]; then
-              echo "::error::The merge has conflicts that need a person: $OTHER — nothing was deployed. Merge $TAG by hand on your Mac."
+              echo "::error::The merge has conflicts that need a person: $OTHER — nothing was deployed. Merge $TAG by hand."
               git merge --abort
               exit 1
             fi
@@ -71,7 +89,7 @@ jobs:
           fi
           # Upstream’s lockfile is only valid if package.json matches upstream’s.
           if ! git diff --quiet "$TAG" -- package.json; then
-            echo "::error::package.json differs from upstream $TAG, so its lockfile can’t be used as-is — nothing was deployed. Update by hand on your Mac."
+            echo "::error::package.json differs from upstream $TAG, so its lockfile can’t be used as-is — nothing was deployed. Update by hand."
             exit 1
           fi
           git checkout "$TAG" -- pnpm-lock.yaml
@@ -83,7 +101,7 @@ jobs:
       - uses: actions/setup-node@v4
         if: steps.up.outputs.needed == 'true'
         with:
-          node-version: 22
+          node-version-file: .node-version
           cache: pnpm
 
       - name: Install
@@ -94,27 +112,22 @@ jobs:
         if: steps.up.outputs.needed == 'true'
         run: pnpm run build
 
-      - name: Apply new D1 migrations
+      - name: Apply D1 migrations and deploy to Cloudflare
         if: steps.up.outputs.needed == 'true'
-        run: pnpm exec wrangler d1 migrations apply "$D1_NAME" --remote
+        run: pnpm run deploy
 
-      - name: Deploy to Cloudflare
+      - name: Push to master
         if: steps.up.outputs.needed == 'true'
-        run: pnpm exec wrangler deploy
-
-      - name: Push the merge
-        if: steps.up.outputs.needed == 'true'
-        run: git push
+        run: git push origin HEAD:master
 
       - name: Summary
         if: steps.up.outputs.needed == 'true'
         run: |
+          V=v$(jq -r .version package.json)
           {
-            echo "## Sink ${{ steps.up.outputs.cur }} → ${{ steps.up.outputs.tag }}"
+            echo "## Sink ${{ steps.up.outputs.cur }} → $V"
             echo
-            echo "Merged, built, migrated ($D1_NAME) and deployed."
+            echo "Built, migrated ($DEPLOY_D1_DATABASE_NAME) and deployed to $DEPLOY_WORKER_NAME ($DEPLOY_DOMAINS)."
             echo
-            echo "**Now:** sign in to the dashboard and check it loads. If it flashes and bounces back to sign-in, the NUXT_CF_API_TOKEN secret has expired (see the Sink playbook)."
-            echo
-            echo "On your Mac, run \`git pull\` in this repo before working on it again."
+            echo "**Now:** sign in at https://$DEPLOY_DOMAINS/dashboard and open Links once."
           } >> "$GITHUB_STEP_SUMMARY"
