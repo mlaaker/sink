@@ -113,7 +113,12 @@ jobs:
 
       - name: Apply D1 migrations and deploy to Cloudflare
         if: steps.up.outputs.needed == 'true'
-        run: pnpm run deploy
+        # Same as upstream's `pnpm run deploy`, plus --force: this workflow's settings are the
+        # source of truth, so a change made in the Cloudflare dashboard (e.g. adding a secret)
+        # must not stop the deploy. Secrets and custom domains are kept either way.
+        run: |
+          pnpm run db:migrate:remote
+          pnpm exec cf deploy --prebuilt --force
 
       - name: Push to master
         if: steps.up.outputs.needed == 'true'
