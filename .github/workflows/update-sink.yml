@@ -111,6 +111,33 @@ jobs:
         if: steps.up.outputs.needed == 'true'
         run: pnpm run build
 
+      # Upstream's cloudflare.config.ts has no custom-domain setting. After the build, add this
+      # site's domain to the built Worker config (JSON) that `cf deploy --prebuilt` uploads.
+      # Nothing is committed, so the fork never edits upstream's files and every release merges cleanly.
+      - name: Add this site's custom domain to the built Worker config
+        if: steps.up.outputs.needed == 'true'
+        run: |
+          shopt -s nullglob
+          FILES=(.cloudflare/output/v1/workers/*/worker.config.json)
+          if [ "${#FILES[@]}" != 1 ]; then
+            echo "::error::Expected one built Worker config, found ${#FILES[@]} — upstream’s build output changed. Nothing was deployed."
+            exit 1
+          fi
+          F=${FILES[0]}
+          NAME=$(jq -r '.name // empty' "$F")
+          if [ "$NAME" != "$DEPLOY_WORKER_NAME" ]; then
+            echo "::error::The build is for a Worker named “$NAME”, not “$DEPLOY_WORKER_NAME” — nothing was deployed."
+            exit 1
+          fi
+          WANT=$(jq -cn --arg d "$DEPLOY_DOMAINS" '$d | split(",") | map(gsub(" "; "")) | map(select(length > 0))')
+          HAVE=$(jq -c '.domains // empty' "$F")
+          if [ -n "$HAVE" ] && [ "$HAVE" != "$WANT" ]; then
+            echo "::error::Upstream’s build now sets domains $HAVE; this site needs $WANT — nothing was deployed."
+            exit 1
+          fi
+          jq --argjson d "$WANT" '.domains = $d' "$F" > "$F.tmp" && mv "$F.tmp" "$F"
+          echo "Deploying Worker $(jq -r .name "$F") to $(jq -c .domains "$F")"
+
       - name: Apply D1 migrations and deploy to Cloudflare
         if: steps.up.outputs.needed == 'true'
         # Same as upstream's `pnpm run deploy`, plus --force: this workflow's settings are the
