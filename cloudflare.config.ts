@@ -140,12 +140,7 @@ export default defineConfig(({ isPreview, mode }) => {
 
   return {
     worker: {
-      // Fork: worker name and custom domains come from the deploy env (set in .github/workflows/update-sink.yml)
-      name: readOptional(deployEnv, 'DEPLOY_WORKER_NAME') ?? 'sink',
-      domains: readOptional(deployEnv, 'DEPLOY_DOMAINS')
-        ?.split(',')
-        .map((d) => d.trim())
-        .filter(Boolean),
+      name: 'sink',
       entrypoint: '.output/server/worker.mjs',
       compatibilityDate: '2026-07-13',
       compatibilityFlags: ['nodejs_compat'],
